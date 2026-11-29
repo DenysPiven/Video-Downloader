@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 
 let items = []; // { checkbox, nameEl, kind, url, ext, site, title }
 let settings = null;
+let scanCounter = 0;  // a newer scan makes results of an older one stale
 let canMerge = false; // the helper has ffmpeg, so video-only files can get their audio track
 
 function setStatus(text, isError = false) {
@@ -311,7 +312,7 @@ async function helperInfo(url) {
   }
 }
 
-function renderHelper(tab, info) {
+function renderHelper(tab, info, preselect) {
   const host = new URL(tab.url).hostname.replace(/^www\./, "");
   const title = info.title || cleanTitle(tab.title, host);
   const select = el("select", { title: "Quality" });
@@ -320,7 +321,7 @@ function renderHelper(tab, info) {
   }
   select.append(el("option", { value: "0", textContent: ["Audio only", info.audioSize ? formatSize(info.audioSize) : null].filter(Boolean).join(" · ") }));
 
-  const checkbox = el("input", { type: "checkbox", checked: true });
+  const checkbox = el("input", { type: "checkbox", checked: preselect });
   checkbox.addEventListener("change", updateButton);
   const nameEl = el("div", { className: "name" });
   const detail = [info.duration ? formatDuration(info.duration) : null, "via yt-dlp"].filter(Boolean).join(" · ");
@@ -400,6 +401,7 @@ async function pollBytes() {
 // ---------- Main ----------
 
 async function scan() {
+  const scanId = ++scanCounter;
   items = [];
   $("list").replaceChildren();
   updateButton();
@@ -416,19 +418,26 @@ async function scan() {
     e.audio = e.tracks.audio;
   })));
   canMerge = Boolean((await ping)?.ffmpeg);
+  if (scanId !== scanCounter) return;
   groups.forEach(renderGroup);
   refreshNames();
-  const found = items.length;
+  updateButton(); // usable right away; the yt-dlp check below can take a while
 
-  setStatus("Checking the page with yt-dlp…");
+  const summary = (extraTab) => {
+    const tabs = groups.length + (extraTab ? 1 : 0);
+    return items.length ? `${items.length} video${items.length === 1 ? "" : "s"} in ${tabs} tab${tabs === 1 ? "" : "s"}` : "";
+  };
+  setStatus(items.length ? `${summary(false)} · checking the page with yt-dlp…` : "Checking the page with yt-dlp…");
+
   const info = await helper;
-  if (info?.qualities) renderHelper(active, info);
-  else if (info?.missing && !found) renderHelperHint();
+  if (scanId !== scanCounter) return;
+  const pageHasVideos = items.some((i) => i.pageUrl === active?.url);
+  if (info?.qualities) renderHelper(active, info, !pageHasVideos);
+  else if (info?.missing && !items.length) renderHelperHint();
   refreshNames();
 
   if (!items.length) renderEmpty();
-  const tabs = groups.length + (info?.qualities && !groups.some((g) => g.tab.id === active.id) ? 1 : 0);
-  setStatus(items.length ? `${items.length} video${items.length === 1 ? "" : "s"} in ${tabs} tab${tabs === 1 ? "" : "s"}` : "");
+  setStatus(summary(info?.qualities && !groups.some((g) => g.tab.id === active.id)));
   updateButton();
 }
 
